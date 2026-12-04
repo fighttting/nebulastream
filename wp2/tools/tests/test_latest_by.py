@@ -1,6 +1,7 @@
 import contextlib
 import io
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -207,6 +208,26 @@ class ReplayerTest(unittest.TestCase):
         self.assertEqual([r[1][0][3] for r in results if r is not None], [1, 0, 1])
         self.assertEqual(index.size(), 1)
 
+    def check_future_batch_row(self, index):
+        # A row of batch 2 arrives before the boundary of batch 1. It is kept and
+        # indexed, but it must not be reported as current at boundary 1
+        # (this needs the batch == b filter in Replayer.snapshot).
+        everything = {"rect": "ALL", "west": 0.0, "east": 20.0, "south": 0.0, "north": 60.0}
+        replayer = latest_by.Replayer([everything], index)
+        self.assertIsNone(replayer.process(row(1, 2, 20, lon=13.0, lat=52.0, ts=20)))
+        matches_1, counts_1 = replayer.process(boundary(1, ts=10))
+        matches_2, counts_2 = replayer.process(boundary(2, ts=20))
+        self.assertEqual(counts_1, [[1, 10, "ALL", 0, 0]])
+        self.assertEqual(matches_1, [])
+        self.assertEqual(counts_2, [[2, 20, "ALL", 1, 0]])
+        self.assertEqual(matches_2, [[2, 20, "ALL", 1, False]])
+
+    def test_future_batch_row_is_not_current_at_earlier_boundary_scan(self):
+        self.check_future_batch_row(spatial_index.ScanIndex())
+
+    def test_future_batch_row_is_not_current_at_earlier_boundary_grid(self):
+        self.check_future_batch_row(spatial_index.GridIndex(0.01))
+
     def test_decreasing_boundary_is_an_error(self):
         with self.assertRaises(ValueError):
             self.replay([boundary(2), boundary(1)])
@@ -225,6 +246,67 @@ class ReplayerTest(unittest.TestCase):
             latest_by.main(["s.jsonl", "r.csv", "--out", "o", "--index", "nope"])
 
 
+class CellSizeOptionTest(unittest.TestCase):
+    def test_rejects_non_finite_cell_size_with_usage_and_no_traceback(self):
+        for bad in ["inf", "nan"]:
+            with self.subTest(cell_size=bad):
+                result = subprocess.run(
+                    [sys.executable, str(Path(latest_by.__file__)), "s.jsonl", "r.csv",
+                     "--out", "o", "--index", "grid", "--cell-size", bad],
+                    capture_output=True, text=True, env=dict(os.environ, PYTHONDONTWRITEBYTECODE="1"))
+                self.assertEqual(result.returncode, 2)  # argparse parser.error exit code
+                self.assertIn("usage:", result.stderr)
+                self.assertIn("--cell-size must be finite", result.stderr)
+                self.assertNotIn("Traceback", result.stderr)
+
+    def test_rejects_non_finite_cell_size_in_process(self):
+        for bad in ["inf", "nan"]:
+            stderr = io.StringIO()
+            with self.subTest(cell_size=bad), contextlib.redirect_stderr(stderr):
+                with self.assertRaises(SystemExit) as raised:
+                    latest_by.main(["s.jsonl", "r.csv", "--out", "o", "--index", "grid",
+                                    "--cell-size", bad])
+            self.assertEqual(raised.exception.code, 2)
+            self.assertIn("usage:", stderr.getvalue())
+
+    def test_rejects_non_positive_cell_size(self):
+        for bad in ["0", "-0.01"]:
+            with self.subTest(cell_size=bad), contextlib.redirect_stderr(io.StringIO()):
+                with self.assertRaises(SystemExit):
+                    latest_by.main(["s.jsonl", "r.csv", "--out", "o", "--index", "grid",
+                                    "--cell-size", bad])
+
+
+class TwinIndex(spatial_index.SpatialIndex):
+    """Feeds a grid and a scan index the same operations and compares each query."""
+
+    def __init__(self, grid):
+        self.grid, self.scan = grid, spatial_index.ScanIndex()
+        self.queries = 0
+        self.worse = []  # queries where the grid examined more points than the scan
+
+    def upsert(self, id, lon, lat):
+        self.grid.upsert(id, lon, lat)
+        self.scan.upsert(id, lon, lat)
+
+    def remove(self, id):
+        self.grid.remove(id)
+        self.scan.remove(id)
+
+    def query(self, west, east, south, north):
+        before_grid, before_scan = self.grid.examined, self.scan.examined
+        result = self.grid.query(west, east, south, north)
+        if result != self.scan.query(west, east, south, north):
+            raise AssertionError(f"grid and scan differ for {(west, east, south, north)}")
+        self.queries += 1
+        if self.grid.examined - before_grid > self.scan.examined - before_scan:
+            self.worse.append((west, east, south, north))
+        return result
+
+    def size(self):
+        return self.grid.size()
+
+
 DATA = Path(os.environ.get("WP2_DATA", Path(__file__).resolve().parents[3] / "data"))
 
 
@@ -232,9 +314,9 @@ DATA = Path(os.environ.get("WP2_DATA", Path(__file__).resolve().parents[3] / "da
 class RealDatasetTest(unittest.TestCase):
     """The reference implementation must reproduce the shipped reference files exactly."""
 
-    def check(self, name, stream_file, index_name="scan"):
+    def check(self, name, stream_file, index_name="scan", cell_size=None):
         rects = vbb_io.read_rectangles(DATA / "rectangles.csv")
-        index = spatial_index.INDEXES[index_name]()
+        index = spatial_index.create_index(index_name, cell_size)
         matches, counts = latest_by.evaluate(vbb_io.read_stream(DATA / name / stream_file),
                                              rects, index)
         with tempfile.TemporaryDirectory() as tmp:
@@ -256,6 +338,31 @@ class RealDatasetTest(unittest.TestCase):
             for name in ["S_disordered", "L"]:
                 with self.subTest(index=index_name, dataset=name):
                     self.check(name, "vbb_updates.jsonl", index_name)
+
+    def test_grid_all_datasets_and_cell_sizes(self):
+        for cell_size in [0.001, 0.01, 0.1]:
+            for name in ["S", "S_disordered", "M", "L"]:
+                for stream_file in ["vbb_updates.csv", "vbb_updates.jsonl"]:
+                    with self.subTest(cell_size=cell_size, dataset=name, file=stream_file):
+                        self.check(name, stream_file, "grid", cell_size)
+
+    def test_grid_examines_no_more_points_than_scan_on_L(self):
+        rects = vbb_io.read_rectangles(DATA / "rectangles.csv")
+        for cell_size in [0.001, 0.01, 0.1]:
+            with self.subTest(cell_size=cell_size):
+                twin = TwinIndex(spatial_index.GridIndex(cell_size))
+                latest_by.evaluate(vbb_io.read_stream(DATA / "L" / "vbb_updates.jsonl"), rects, twin)
+                self.assertGreater(twin.queries, 0)
+                self.assertEqual(twin.worse, [])
+                self.assertLess(twin.grid.examined, twin.scan.examined)
+
+    def test_cli_grid_with_cell_size(self):
+        with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()):
+            latest_by.main([str(DATA / "S" / "vbb_updates.jsonl"), str(DATA / "rectangles.csv"),
+                            "--out", tmp, "--index", "grid", "--cell-size", "0.005"])
+            for kind in ["matches", "counts"]:
+                self.assertEqual((Path(tmp) / f"{kind}.csv").read_bytes(),
+                                 (DATA / "S" / f"reference_{kind}.csv").read_bytes())
 
     def test_cli_with_index_option(self):
         with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()):

@@ -1,6 +1,7 @@
 """Compare a query result with a reference answer.
 
-Works for both result kinds, detected from the header:
+Works for both result kinds, detected from the typed header (so files with
+a header but no data rows still have a kind):
   * matches: batch, ts, rect, id, late       (one row per vehicle)
   * counts:  batch, ts, rect, vehicles, late (one row per rectangle)
 
@@ -13,10 +14,38 @@ Exit code 0 if equal, 1 if not.
 """
 
 import argparse
+import csv
 import sys
 from collections import defaultdict
 
 import vbb_io
+
+MATCHES_COLUMNS = {"batch", "ts", "rect", "id", "late"}
+COUNTS_COLUMNS = {"batch", "ts", "rect", "vehicles", "late"}
+
+
+def kind_from_columns(columns):
+    """Return 'matches' or 'counts' from header column names; None if there is no header.
+
+    Extra columns are allowed. A header with neither (or both) column sets is an error.
+    """
+    columns = set(columns)
+    if not columns:
+        return None
+    is_matches = MATCHES_COLUMNS <= columns
+    is_counts = COUNTS_COLUMNS <= columns
+    if is_matches != is_counts:
+        return "matches" if is_matches else "counts"
+    raise ValueError(f"cannot tell result kind from columns {sorted(columns)}")
+
+
+def read_result(path):
+    """Return (kind, rows) of a result CSV; the kind comes from the header."""
+    with open(path, newline="", encoding="utf-8") as f:
+        header = next(csv.reader(f), [])
+    columns = [vbb_io.column_name(c) for c in header]
+    rows = list(vbb_io.read_typed_csv(path)) if header else []
+    return kind_from_columns(columns), rows
 
 
 def detect_kind(rows):
@@ -46,9 +75,14 @@ def group(rows, kind):
     return {k: sorted(v) for k, v in groups.items()}
 
 
-def compare(actual_rows, expected_rows):
-    """Return a list of human-readable differences (empty when equal)."""
-    kinds = {detect_kind(actual_rows), detect_kind(expected_rows)} - {None}
+def compare(actual_rows, expected_rows, actual_kind=None, expected_kind=None):
+    """Return a list of human-readable differences (empty when equal).
+
+    A kind given explicitly (e.g. from the file header) is used as is; otherwise
+    it is detected from the rows, which is impossible for an empty list.
+    """
+    kinds = {actual_kind or detect_kind(actual_rows),
+             expected_kind or detect_kind(expected_rows)} - {None}
     if len(kinds) > 1:
         return [f"different result kinds: {sorted(kinds)}"]
     kind = kinds.pop() if kinds else "matches"
@@ -82,8 +116,9 @@ def main(argv=None):
     parser.add_argument("expected", help="reference CSV")
     args = parser.parse_args(argv)
 
-    problems = compare(list(vbb_io.read_typed_csv(args.actual)),
-                       list(vbb_io.read_typed_csv(args.expected)))
+    actual_kind, actual_rows = read_result(args.actual)
+    expected_kind, expected_rows = read_result(args.expected)
+    problems = compare(actual_rows, expected_rows, actual_kind, expected_kind)
     for p in problems:
         print(p)
     print("OK: results match" if not problems else f"FAIL: {len(problems)} differences")

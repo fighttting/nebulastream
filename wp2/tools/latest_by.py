@@ -14,17 +14,36 @@ Semantics (from dataset_description.txt):
 The Replayer owns these semantics. The spatial index (see spatial_index.py)
 only stores positions and answers rectangle queries.
 
+Input assumptions:
+  * Late and re-sent rows: a row of an older batch may arrive late or be sent
+    again after its batch has closed (as in S_disordered). It is ignored unless
+    its version is strictly greater than the kept one. Query results follow the
+    reference semantics for such streams because the snapshot filters on
+    batch == b. The extra property "index.size() equals the number of current
+    vehicles after a boundary" holds only if no row of a LATER batch arrives
+    before an earlier boundary. If one does, results stay correct, but the index
+    keeps that vehicle until a later boundary evicts it.
+  * Boundaries must be non-decreasing in batch. A lower batch than the previous
+    boundary raises ValueError; a repeated boundary of the same batch is allowed.
+  * Vehicle ids are non-zero (id 0 is the boundary), coordinates are finite and
+    timestamps are epoch seconds.
+  * Memory: the index evicts vehicles whose kept row is from an older batch, but
+    Replayer.kept keeps the newest row of every id ever seen. Neither is a fixed
+    memory cap.
+
 Usage:
-  python latest_by.py data/S/vbb_updates.jsonl data/rectangles.csv --out out/S [--index scan]
+  python latest_by.py data/S/vbb_updates.jsonl data/rectangles.csv --out out/S \\
+      [--index scan|grid] [--cell-size 0.01]
 writes out/S/matches.csv and out/S/counts.csv in the same format as
 reference_matches.csv and reference_counts.csv.
 """
 
 import argparse
+import math
 from pathlib import Path
 
 import vbb_io
-from spatial_index import INDEXES, ScanIndex, point_in_box
+from spatial_index import INDEXES, ScanIndex, create_index, point_in_box
 
 ACTIVE_STATE = 1
 LATE_THRESHOLD_S = 180
@@ -51,8 +70,22 @@ class Replayer:
     """Applies LATEST BY to a stream and queries the index at each boundary.
 
     The index holds exactly the ids whose kept row is active (state 1) and
-    could still be current, i.e. whose kept batch is not older than the last
-    boundary. It is used only through upsert/remove/query.
+    whose kept batch is not older than the last boundary. It is used only
+    through upsert/remove/query.
+
+    Assumptions (see the module docstring for details):
+      * Rows of older batches may arrive late or be re-sent; they are ignored
+        unless their version is strictly greater. Results stay correct because
+        snapshot() keeps only ids whose kept row has batch == b.
+      * A row of a LATER batch that arrives before an earlier boundary is kept
+        in the index (not reported) until a later boundary evicts it, so then
+        index.size() can exceed the number of current vehicles. Results are
+        still correct.
+      * Boundaries are non-decreasing in batch: a lower batch raises
+        ValueError; a repeated boundary is allowed.
+      * Ids are non-zero, coordinates finite, timestamps epoch seconds.
+      * Memory: the index evicts vehicles of older batches, but self.kept keeps
+        the newest row of every id ever seen. Neither is a fixed memory cap.
     """
 
     def __init__(self, rectangles, index):
@@ -131,10 +164,16 @@ def main(argv=None):
     parser.add_argument("--out", required=True, help="output directory")
     parser.add_argument("--index", choices=sorted(INDEXES), default="scan",
                         help="spatial index to use (default: scan)")
+    parser.add_argument("--cell-size", type=float, default=None,
+                        help="grid cell size in degrees (grid only, default 0.01; ignored by scan)")
     args = parser.parse_args(argv)
+    if args.cell_size is not None and not math.isfinite(args.cell_size):
+        parser.error("--cell-size must be finite")
+    if args.cell_size is not None and not args.cell_size > 0:
+        parser.error("--cell-size must be > 0")
 
     rectangles = vbb_io.read_rectangles(args.rectangles)
-    index = INDEXES[args.index]()
+    index = create_index(args.index, args.cell_size)
     matches, counts = evaluate(vbb_io.read_stream(args.stream), rectangles, index)
 
     out = Path(args.out)
