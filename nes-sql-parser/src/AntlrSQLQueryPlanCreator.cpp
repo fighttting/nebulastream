@@ -60,6 +60,7 @@
 #include <Iterators/BFSIterator.hpp>
 #include <Operators/ProjectionLogicalOperator.hpp>
 #include <Operators/LatestByKeyLogicalOperator.hpp>
+#include <Operators/SpatialIndexLogicalOperator.hpp>
 #include <Operators/Windows/Aggregations/AvgAggregationLogicalFunction.hpp>
 #include <Operators/Windows/Aggregations/CountAggregationLogicalFunction.hpp>
 #include <Operators/Windows/Aggregations/MaxAggregationLogicalFunction.hpp>
@@ -561,6 +562,22 @@ void AntlrSQLQueryPlanCreator::exitLatestByClause(AntlrSQLParser::LatestByClause
     helper.functionBuilder.clear();
 }
 
+void AntlrSQLQueryPlanCreator::exitSpatialIndexClause(AntlrSQLParser::SpatialIndexClauseContext* context)
+{
+    if (context->GRID() != nullptr)
+    {
+        helpers.top().spatialIndex = SpatialIndexLogicalOperator::Mode::Grid;
+    }
+    else if (context->SCAN() != nullptr)
+    {
+        helpers.top().spatialIndex = SpatialIndexLogicalOperator::Mode::Scan;
+    }
+    else
+    {
+        helpers.top().spatialIndex = SpatialIndexLogicalOperator::Mode::PassThrough;
+    }
+}
+
 void AntlrSQLQueryPlanCreator::enterWhereClause(AntlrSQLParser::WhereClauseContext* context)
 {
     helpers.top().isWhereOrHaving = true;
@@ -844,6 +861,16 @@ void AntlrSQLQueryPlanCreator::exitPrimaryQuery(AntlrSQLParser::PrimaryQueryCont
     if (!helpers.top().latestBy.empty())
     {
         auto op = LatestByKeyLogicalOperator::create(helpers.top().latestBy[0], helpers.top().latestBy[1]);
+        queryPlan = queryPlan.withRootOperators({op.withChildrenUnsafe(queryPlan.getRootOperators())});
+    }
+
+    if (helpers.top().spatialIndex.has_value())
+    {
+        if (helpers.top().latestBy.empty())
+        {
+            throw InvalidQuerySyntax("SPATIAL INDEX requires a LATEST BY clause");
+        }
+        auto op = SpatialIndexLogicalOperator::create(helpers.top().spatialIndex.value());
         queryPlan = queryPlan.withRootOperators({op.withChildrenUnsafe(queryPlan.getRootOperators())});
     }
 

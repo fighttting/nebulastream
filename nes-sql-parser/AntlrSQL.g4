@@ -142,10 +142,14 @@ queryPrimary
     | '(' query ')'                                                         #subquery
     ;
 /// new layout to be closer to traditional SQL
-querySpecification: selectClause fromClause latestByClause? whereClause? windowedAggregationClause? havingClause? sinkClause?;
+querySpecification: selectClause fromClause latestByClause? spatialIndexClause? whereClause? windowedAggregationClause? havingClause? sinkClause?;
 
 // LatestByKey precedes WHERE: rejected predicates must still advance keyed versions.
 latestByClause: LATEST BY expression VERSION BY expression;
+
+// WP2 spatial index directly after LatestByKey (requires LATEST BY).
+// No keyword: pass-through. GRID / SCAN: emit the rectangle matches at each boundary row (prototype).
+spatialIndexClause: SPATIAL INDEX (GRID | SCAN)?;
 
 
 fromClause: FROM relation (',' relation)*;
@@ -489,11 +493,15 @@ FOR: 'FOR';
 FROM: 'FROM' | 'from';
 FULL: 'FULL' | 'full';
 LATEST: 'LATEST' | 'latest';
+SPATIAL: 'SPATIAL' | 'spatial';
+GRID: 'GRID' | 'grid';
+SCAN: 'SCAN' | 'scan';
 GROUP: 'GROUP' | 'group';
 GROUPING: 'GROUPING';
 HAVING: 'HAVING' | 'having';
 IF: 'IF';
 IN: 'IN' | 'in';
+INDEX: 'INDEX' | 'index';
 INNER: 'INNER' | 'inner';
 INSERT: 'INSERT' | 'insert';
 INTO: 'INTO' | 'into';

@@ -36,6 +36,8 @@ target_link_libraries(nes-physical-operators PUBLIC nes-schema nes-sources nes-s
 target_include_directories(nes-physical-operators PUBLIC
         $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
         $<INSTALL_INTERFACE:include/nebulastream/>)
+# WP2 prototype: header-only spatial index and LATEST BY replayer (wp2/cpp), used by SpatialIndexOperatorHandler.cpp.
+target_include_directories(nes-physical-operators SYSTEM PRIVATE ${PROJECT_SOURCE_DIR}/wp2/cpp)
 
 add_subdirectory(rust/cast-to-unix-timestamp)
 target_link_libraries(nes-physical-operators PRIVATE nes-rust-timestamp-bindings)

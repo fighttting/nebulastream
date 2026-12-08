@@ -47,6 +47,7 @@ public:
     void exitNamedSource(AntlrSQLParser::NamedSourceContext* context) override;
     void enterWhereClause(AntlrSQLParser::WhereClauseContext* context) override;
     void enterLatestByClause(AntlrSQLParser::LatestByClauseContext* context) override;
+    void exitSpatialIndexClause(AntlrSQLParser::SpatialIndexClauseContext* context) override;
     void exitLatestByClause(AntlrSQLParser::LatestByClauseContext* context) override;
     void exitWhereClause(AntlrSQLParser::WhereClauseContext* context) override;
     void enterComparisonOperator(AntlrSQLParser::ComparisonOperatorContext* context) override;

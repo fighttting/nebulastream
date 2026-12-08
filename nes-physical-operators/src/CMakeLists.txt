@@ -15,6 +15,8 @@ add_source_files(nes-physical-operators
         MapPhysicalOperator.cpp
         SelectionPhysicalOperator.cpp
         LatestByKeyPhysicalOperator.cpp
+        SpatialIndexPhysicalOperator.cpp
+        SpatialIndexOperatorHandler.cpp
         UnionPhysicalOperator.cpp
         UnionRenamePhysicalOperator.cpp
         PhysicalOperator.cpp
