@@ -37,11 +37,11 @@ def worker(existing=None, single_thread=False):
         yield existing
         return
     container = command(['docker', 'run', '-d', '--rm', '--entrypoint',
-               '/workspace/build-main-meos/nes-single-node-worker/nes-single-node-worker',
-               '-v', f'{ROOT}:/workspace', '-w', '/workspace',
-               'nebulastream/nes-development:mobility-twin-main-meos',
-               '--', '--grpc=0.0.0.0:8080', '--data_address=localhost:9090']
-               + (['--worker.query_engine.number_of_worker_threads=1'] if single_thread else []))
+                         '/workspace/build-main-meos/nes-single-node-worker/nes-single-node-worker',
+                         '-v', f'{ROOT}:/workspace', '-w', '/workspace',
+                         'nebulastream/nes-development:mobility-twin-main-meos',
+                         '--', '--grpc=0.0.0.0:8080', '--data_address=localhost:9090']
+                        + (['--worker.query_engine.number_of_worker_threads=1'] if single_thread else []))
     try:
         # Wait for worker readiness, without retrying query submissions.
         for attempt in range(40):
@@ -118,9 +118,12 @@ def refresh(static, output, container=None, pipeline=None):
     with tempfile.TemporaryDirectory(dir=output) as directory:
         stage = Path(directory)
         request = Request('https://production.gtfsrt.vbb.de/data', headers={
-            'User-Agent': 'MobilityNebula-BerlinTwin/0.1 (research prototype)'})
+            'User-Agent': 'MobilityTwin-BerlinNebula/0.1 (research prototype)'}) # slightly changed User-Agent to prevent HTTP 403 errors on my end
         with urlopen(request, timeout=20) as response:
-            (stage / 'realtime.pb').write_bytes(response.read())
+            raw = response.read()
+            if response.headers.get('Content-Encoding') == 'gzip':
+                raw = gzip.decompress(raw)
+            (stage / 'realtime.pb').write_bytes(raw)
             (stage / 'realtime.headers').write_text(str(response.headers))
         subprocess.run([sys.executable, str(HERE / 'prepare.py'),
                         '--static', str(static), '--realtime', str(stage / 'realtime.pb'),
@@ -189,6 +192,7 @@ def main():
                 return
             self.send_response(200)
             self.send_header('Content-Type', mime)
+            self.send_header('Access-Control-Allow-Origin', '*')
             self.send_header('Cache-Control', 'no-store')
             self.send_header('Content-Length', str(len(payload)))
             self.end_headers()
