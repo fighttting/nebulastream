@@ -56,9 +56,6 @@ class NativePipeline:
         self.header_seen = False
         self.last_fingerprint = None
         self.batch = 0
-        self.latest_vehicle_version = {}
-        self.previous_states = {}
-        self.last_dropped_out_of_order = 0
 
     def __enter__(self):
         self.output.mkdir(parents=True, exist_ok=True)
@@ -108,25 +105,10 @@ class NativePipeline:
             return
         if self.batch >= 2**32 - 1:
             raise ValueError('Native batch counter exhausted; restart the server')
-        filtered_rows = []
-        dropped = 0
-        staged_versions = dict(self.latest_vehicle_version)
-        for row in rows:
-            vid = row.get('ID')
-            uts = row.get('UPDATE_TS')
-            ts = row.get('TS', at)
-            if vid is not None and uts is not None:
-                version = (uts, ts, row.get('STATE', 0))
-                prior_version = staged_versions.get(vid)
-                if prior_version is not None and version <= prior_version:
-                    dropped += 1
-                    continue
-                staged_versions[vid] = version
-            filtered_rows.append(row)
         self.batch += 1
         boundary = {'ID': 0, 'TS': at, 'UPDATE_TS': at, 'STATE': 0,
                     'LON': 0., 'LAT': 0., 'DELAY_S': None}
-        payload = ''.join(json.dumps(dict(r, BATCH=self.batch)) + '\n' for r in [*filtered_rows, boundary])
+        payload = ''.join(json.dumps(dict(r, BATCH=self.batch)) + '\n' for r in [*rows, boundary])
         # Any transport/parse/timeout failure poisons this session. Retrying a
         # partially processed boundary would otherwise make completion ambiguous.
         self.failed = True
@@ -160,8 +142,6 @@ class NativePipeline:
                 if complete:
                     self.last_feed = at
                     self.last_fingerprint = fingerprint
-                    self.latest_vehicle_version = staged_versions
-                    self.last_dropped_out_of_order = dropped
                     self.failed = False
                     return
             time.sleep(.05)
@@ -174,8 +154,7 @@ class NativePipeline:
         if not -60 <= time.time() - at <= 300:
             raise ValueError('VBB feed is stale or in the future')
         self.send(rows, at)
-        current_ids = {r['ID'] for r in rows}
-        accepted = {key: r for key, r in self.results.items() if key in current_ids}
+        accepted = {key: r for key, r in self.results.items() if r['BATCH'] == self.batch}
         features = []
         for feature in data['features']:
             result = accepted.get(feature['properties']['id'])
@@ -185,23 +164,14 @@ class NativePipeline:
                 features.append(feature)
         data['features'] = features
         names = {value: key for key, value in STATES.items()}
-        current_states = {vid: names[r['STATE']] for vid, r in accepted.items()}
-        transitions = [
-            {'id': vid, 'from': self.previous_states[vid], 'to': state}
-            for vid, state in sorted(current_states.items())
-            if vid in self.previous_states and self.previous_states[vid] != state
-        ]
-        self.previous_states = current_states
         counts = {flag: sum(f['properties'][flag] for f in features) for flag in FLAGS}
         data['metadata'].update(
             query_engine='NebulaStream (continuous LatestByKey)',
             query_id=self.query_id, worker_id=self.container,
             query_cycle_ms=round((time.monotonic() - started) * 1000, 2),
             native_input_rows=len(rows), native_current_rows=len(accepted),
-            dropped_out_of_order=self.last_dropped_out_of_order,
-            state_transitions=transitions,
             query_result_counts=counts,
-            state_counts=dict(Counter(current_states.values())),
+            state_counts=dict(Counter(names[r['STATE']] for r in accepted.values())),
             bbox=json.loads((HERE / 'map-region.json').read_text())['bbox'],
             state_scope='NES version state; current-feed view; absence is not cancellation; no restart recovery')
         for flag in FLAGS:
