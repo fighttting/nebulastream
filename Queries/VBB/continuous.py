@@ -116,7 +116,7 @@ class NativePipeline:
             uts = row.get('UPDATE_TS')
             ts = row.get('TS', at)
             if vid is not None and uts is not None:
-                version = (uts, ts)
+                version = (uts, ts, row.get('STATE', 0))
                 prior_version = staged_versions.get(vid)
                 if prior_version is not None and version <= prior_version:
                     dropped += 1
@@ -174,7 +174,8 @@ class NativePipeline:
         if not -60 <= time.time() - at <= 300:
             raise ValueError('VBB feed is stale or in the future')
         self.send(rows, at)
-        accepted = {key: r for key, r in self.results.items() if r['BATCH'] == self.batch}
+        current_ids = {r['ID'] for r in rows}
+        accepted = {key: r for key, r in self.results.items() if key in current_ids}
         features = []
         for feature in data['features']:
             result = accepted.get(feature['properties']['id'])
