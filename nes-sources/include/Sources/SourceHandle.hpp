@@ -34,6 +34,9 @@ class SourceThread;
 struct SourceRuntimeConfiguration
 {
     size_t inflightBufferLimit;
+    /// A source declared BOUNDED emits a watermark-only buffer with Timestamp::INFINITE_VALUE before EoS,
+    /// so a stream-table join knows that its table is complete.
+    bool emitEndOfStreamWatermark = false;
 };
 
 /// Interface class to handle sources.

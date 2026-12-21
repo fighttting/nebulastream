@@ -45,7 +45,9 @@ SourceProvider::lower(OriginId originId, BackpressureListener backpressureListen
         const auto maxInflightBuffers = (sourceDescriptor.getFromConfig(SourceDescriptor::MAX_INFLIGHT_BUFFERS) > 0)
             ? sourceDescriptor.getFromConfig(SourceDescriptor::MAX_INFLIGHT_BUFFERS)
             : defaultMaxInflightBuffers;
-        SourceRuntimeConfiguration runtimeConfig{maxInflightBuffers};
+        SourceRuntimeConfiguration runtimeConfig{
+            .inflightBufferLimit = maxInflightBuffers,
+            .emitEndOfStreamWatermark = sourceDescriptor.getBoundedness() == SourceBoundedness::Bounded};
 
         return std::make_unique<SourceHandle>(
             std::move(backpressureListener), std::move(originId), std::move(runtimeConfig), bufferPool, std::move(source));

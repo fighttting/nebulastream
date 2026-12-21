@@ -27,6 +27,8 @@ public:
     using Underlying = uint64_t;
     static constexpr Underlying INITIAL_VALUE = 0;
     static constexpr Underlying INVALID_VALUE = UINT64_MAX;
+    /// Watermark of a bounded source that reached end of stream.
+    static constexpr Underlying INFINITE_VALUE = UINT64_MAX - 1;
 
     explicit constexpr Timestamp(const Underlying value) : value(value) { }
 
