@@ -23,6 +23,7 @@
 #include <replayer.hpp>
 #include <spatial_index.hpp>
 
+#include <Util/Logger/Logger.hpp>
 #include <ErrorHandling.hpp>
 
 namespace NES
@@ -61,7 +62,21 @@ SpatialIndexOperatorHandler::SpatialIndexOperatorHandler(IndexKind kind) : impl(
 {
 }
 
-SpatialIndexOperatorHandler::~SpatialIndexOperatorHandler() = default;
+/// Logs the index counters once, when the query's handler is destroyed: which index ran, how many rectangle
+/// queries it answered, how many points' coordinates those queries checked, and how many grid cells they
+/// visited (always 0 for the scan index). This shows whether a query went through the grid or a full scan.
+SpatialIndexOperatorHandler::~SpatialIndexOperatorHandler()
+{
+    if (impl)
+    {
+        NES_INFO(
+            "SpatialIndex stats: index={} queries={} examined={} cells_visited={}",
+            impl->index->name(),
+            impl->replayer.stats().queries,
+            impl->index->examined,
+            impl->index->cells_visited);
+    }
+}
 
 uint64_t SpatialIndexOperatorHandler::process(
     uint64_t id,
