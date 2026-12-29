@@ -78,7 +78,7 @@ public:
                                 logicalSource,
                                 Identifier::parse("File"),
                                 Host("localhost"),
-                                {{Identifier::parse("file_path"), "/dev/null"}},
+                                {{Identifier::parse("file_path"), "/dev/null"}, {Identifier::parse("boundedness"), "BOUNDED"}},
                                 dummyParserConfig)
                             .value();
                     }()}
@@ -96,6 +96,13 @@ protected:
     TypedLogicalOperator<SourceDescriptorLogicalOperator> sourceOp2;
     TypedLogicalOperator<SelectionLogicalOperator> selectionOp;
 };
+
+TEST_F(LogicalPlanTest, SourceDescriptorBoundednessSurvivesReflection)
+{
+    const ReflectionContext context;
+    const auto reflected = context.reflect(sourceOp2->getSourceDescriptor());
+    EXPECT_EQ(context.unreflect<SourceDescriptor>(reflected).getBoundedness(), SourceBoundedness::Bounded);
+}
 
 TEST_F(LogicalPlanTest, SingleRootConstructor)
 {

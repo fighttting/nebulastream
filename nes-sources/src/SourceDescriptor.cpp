@@ -73,6 +73,13 @@ std::string SourceDescriptor::getInputFormatType() const
     return inputFormatterDescriptor.getInputFormatterType();
 }
 
+SourceBoundedness SourceDescriptor::getBoundedness() const
+{
+    /// Descriptors created before BOUNDEDNESS existed (or by code paths that skip validation) carry no entry: treat as UNKNOWN.
+    const auto boundedness = tryGetFromConfig(BOUNDEDNESS);
+    return boundedness.has_value() && boundedness.value() == "BOUNDED" ? SourceBoundedness::Bounded : SourceBoundedness::Unknown;
+}
+
 Host SourceDescriptor::getHost() const
 {
     return host;

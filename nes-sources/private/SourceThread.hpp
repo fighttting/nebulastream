@@ -62,7 +62,8 @@ public:
         BackpressureListener backpressureListener,
         OriginId originId, /// Todo #241: Rethink use of originId for sources, use new identifier for unique identification.
         std::shared_ptr<AbstractBufferProvider> bufferManager,
-        std::unique_ptr<Source> sourceImplementation);
+        std::unique_ptr<Source> sourceImplementation,
+        bool emitEndOfStreamWatermark = false);
 
     SourceThread() = delete;
     SourceThread(const SourceThread& other) = delete;
@@ -92,6 +93,7 @@ protected:
     OriginId originId;
     std::shared_ptr<AbstractBufferProvider> localBufferManager;
     std::unique_ptr<Source> sourceImplementation;
+    bool emitEndOfStreamWatermark;
     std::atomic_bool started;
     BackpressureListener backpressureListener;
 

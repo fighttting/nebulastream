@@ -49,7 +49,6 @@ public:
     void enterLatestByClause(AntlrSQLParser::LatestByClauseContext* context) override;
     void exitLatestByClause(AntlrSQLParser::LatestByClauseContext* context) override;
     void exitWhereClause(AntlrSQLParser::WhereClauseContext* context) override;
-    void enterComparisonOperator(AntlrSQLParser::ComparisonOperatorContext* context) override;
     void exitComparison(AntlrSQLParser::ComparisonContext* context) override;
     void enterFunctionCall(AntlrSQLParser::FunctionCallContext* context) override;
     void exitFunctionCall(AntlrSQLParser::FunctionCallContext* context) override;

@@ -19,6 +19,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <optional>
 #include <ostream>
 #include <string>
 #include <string_view>
@@ -32,14 +33,23 @@
 #include <Util/Logger/Logger.hpp>
 #include <Util/PlanRenderer.hpp>
 #include <Util/ReflectionFwd.hpp>
+#include <Util/Strings.hpp>
 #include <fmt/core.h>
 #include <folly/hash/Hash.h>
+#include <ErrorHandling.hpp>
 #include <InputFormatterDescriptor.hpp>
 
 namespace NES
 {
 class SourceCatalog;
 class OperatorSerializationUtil;
+
+enum class SourceBoundedness : uint8_t
+{
+    /// JOIN TABLE waits for end-of-stream and assumes a bounded source emits it in finite time.
+    Bounded,
+    Unknown,
+};
 
 class SourceDescriptor final : public Descriptor
 {
@@ -60,6 +70,8 @@ public:
     [[nodiscard]] LogicalSource getLogicalSource() const;
     [[nodiscard]] std::string getSourceType() const;
     [[nodiscard]] std::string getInputFormatType() const;
+    /// Whether the source declared (via "SOURCE".BOUNDEDNESS) that it reaches end-of-stream on its own.
+    [[nodiscard]] SourceBoundedness getBoundedness() const;
     [[nodiscard]] InputFormatterDescriptor getInputFormatterDescriptor() const;
 
     [[nodiscard]] Host getHost() const;
@@ -104,9 +116,29 @@ public:
         [](const std::unordered_map<std::string, std::string>& config) { return DescriptorConfig::tryGet(MAX_INFLIGHT_BUFFERS, config); }};
 
 
+    /// UNKNOWN makes no termination guarantee; BOUNDED declares that the input reaches end-of-stream on its own.
+    /// NOLINTNEXTLINE(cert-err58-cpp)
+    static inline const DescriptorConfig::ConfigParameter<std::string> BOUNDEDNESS{
+        "BOUNDEDNESS",
+        "UNKNOWN",
+        [](const std::unordered_map<std::string, std::string>& config) -> std::optional<std::string>
+        {
+            const auto value = DescriptorConfig::tryGet(BOUNDEDNESS, config);
+            if (not value.has_value())
+            {
+                return value;
+            }
+            auto normalized = toUpperCase(value.value());
+            if (normalized != "UNKNOWN" && normalized != "BOUNDED")
+            {
+                throw InvalidConfigParameter("SOURCE.BOUNDEDNESS must be UNKNOWN or BOUNDED, got '{}'", value.value());
+            }
+            return normalized;
+        }};
+
     /// NOLINTNEXTLINE(cert-err58-cpp)
     static inline std::unordered_map<std::string, DescriptorConfig::ConfigParameterContainer> parameterMap
-        = DescriptorConfig::createConfigParameterContainerMap(MAX_INFLIGHT_BUFFERS);
+        = DescriptorConfig::createConfigParameterContainerMap(MAX_INFLIGHT_BUFFERS, BOUNDEDNESS);
 };
 
 template <>

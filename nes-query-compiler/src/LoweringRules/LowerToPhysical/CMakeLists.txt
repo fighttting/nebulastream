@@ -13,6 +13,7 @@
 add_source_files(nes-query-compiler
         LowerToPhysicalNLJoin.cpp
         LowerToPhysicalHashJoin.cpp
+        LowerToPhysicalNestedLoopStreamTableJoin.cpp
         LowerToPhysicalSelection.cpp
         LowerToPhysicalLatestByKey.cpp
         LowerToPhysicalProjection.cpp
@@ -27,6 +28,7 @@ add_source_files(nes-query-compiler
 
 add_registry_entry(LoweringRule NLJoin)
 add_registry_entry(LoweringRule HashJoin)
+add_registry_entry(LoweringRule NestedLoopStreamTableJoin)
 add_registry_entry(LoweringRule Selection)
 add_registry_entry(LoweringRule LatestByKey)
 add_registry_entry(LoweringRule Projection)

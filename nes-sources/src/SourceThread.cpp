@@ -14,12 +14,14 @@
 
 #include <SourceThread.hpp>
 
+#include <algorithm>
 #include <chrono>
 #include <cstddef>
 #include <exception>
 #include <functional>
 #include <future>
 #include <memory>
+#include <optional>
 #include <stop_token>
 #include <string>
 #include <utility>
@@ -44,10 +46,12 @@ SourceThread::SourceThread(
     BackpressureListener backpressureListener,
     OriginId originId,
     std::shared_ptr<AbstractBufferProvider> poolProvider,
-    std::unique_ptr<Source> sourceImplementation)
+    std::unique_ptr<Source> sourceImplementation,
+    const bool emitEndOfStreamWatermark)
     : originId(originId)
     , localBufferManager(std::move(poolProvider))
     , sourceImplementation(std::move(sourceImplementation))
+    , emitEndOfStreamWatermark(emitEndOfStreamWatermark)
     , backpressureListener(std::move(backpressureListener))
 {
     PRECONDITION(this->localBufferManager, "Invalid buffer manager");
@@ -152,7 +156,8 @@ void dataSourceThread(
     SourceReturnType::EmitFunction emit,
     const OriginId originId,
     ///NOLINTNEXTLINE(performance-unnecessary-value-param) `jthread` does not allow references
-    std::shared_ptr<AbstractBufferProvider> bufferProvider)
+    std::shared_ptr<AbstractBufferProvider> bufferProvider,
+    const bool emitEndOfStreamWatermark)
 {
     size_t sequenceNumberGenerator = SequenceNumber::INITIAL;
     const EmitFn dataEmit = [&](TupleBuffer&& buffer, bool shouldAddMetadata)
@@ -161,6 +166,11 @@ void dataSourceThread(
         {
             addBufferMetaData(originId, SequenceNumber(sequenceNumberGenerator++), buffer);
         }
+        else
+        {
+            /// The source numbered this buffer itself: the end-of-stream watermark buffer must still come after it.
+            sequenceNumberGenerator = std::max(sequenceNumberGenerator, static_cast<size_t>(buffer.getSequenceNumber().getRawValue() + 1));
+        }
         emit(originId, SourceReturnType::Data{std::move(buffer)}, stopToken);
     };
 
@@ -168,12 +178,35 @@ void dataSourceThread(
     cpptrace::try_catch(
         [&]()
         {
-            result.set_value_at_thread_exit(
-                dataSourceThreadRoutine(stopToken, std::move(backpressureListener), *source, std::move(bufferProvider), dataEmit));
+            const auto termination = dataSourceThreadRoutine(stopToken, std::move(backpressureListener), *source, bufferProvider, dataEmit);
             if (!stopToken.stop_requested())
             {
-                emit(originId, SourceReturnType::EoS{}, stopToken);
+                bool emitEoS = true;
+                if (emitEndOfStreamWatermark && termination.result == SourceImplementationTermination::EndOfStream)
+                {
+                    /// A bounded source tells downstream operators that no more data follows, using a watermark-only buffer.
+                    /// It is regular data and must pass through the pipelines before the EoS.
+                    std::optional<TupleBuffer> watermarkBuffer;
+                    while (!watermarkBuffer && !stopToken.stop_requested())
+                    {
+                        watermarkBuffer = bufferProvider->getBufferWithTimeout(std::chrono::milliseconds(25));
+                    }
+                    emitEoS = false;
+                    if (watermarkBuffer)
+                    {
+                        watermarkBuffer->setNumberOfTuples(0);
+                        addBufferMetaData(originId, SequenceNumber(sequenceNumberGenerator++), *watermarkBuffer);
+                        watermarkBuffer->setWatermark(Timestamp{Timestamp::INFINITE_VALUE});
+                        emitEoS = emit(originId, SourceReturnType::Data{std::move(*watermarkBuffer)}, stopToken)
+                            == SourceReturnType::EmitResult::SUCCESS;
+                    }
+                }
+                if (emitEoS)
+                {
+                    emit(originId, SourceReturnType::EoS{}, stopToken);
+                }
             }
+            result.set_value_at_thread_exit(termination);
         },
         [&](NES::Exception& e)
         {
@@ -210,7 +243,8 @@ bool SourceThread::start(SourceReturnType::EmitFunction&& emitFunction)
         sourceImplementation.get(),
         std::move(emitFunction),
         originId,
-        localBufferManager);
+        localBufferManager,
+        emitEndOfStreamWatermark);
     thread = std::move(sourceThread);
     return true;
 }
