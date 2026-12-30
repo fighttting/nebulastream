@@ -50,7 +50,7 @@ def estimate(update, stops, at, max_segment=600):
         fraction = (at - departure.time) / duration
         lon = float(a["stop_lon"]) + fraction * (float(b["stop_lon"]) - float(a["stop_lon"]))
         lat = float(a["stop_lat"]) + fraction * (float(b["stop_lat"]) - float(a["stop_lat"]))
-        return round(lon, 6), round(lat, 6), following, arrival
+        return round(lon, 6), round(lat, 6), following, arrival, departure
     return None
 
 
@@ -115,12 +115,14 @@ def snapshot(feed, tables, lines, max_age, trip_states=None):
             state['status'] = 'no_position'
             counts["no_valid_bracketing_segment"] += 1
             continue
-        lon, lat, stop, arrival = position
+        lon, lat, stop, arrival, departure = position
         delay = int(arrival.delay) if arrival.HasField("delay") else None
-        rows.append({"ID": identifier, "TS": at, "LON": lon, "LAT": lat, "DELAY_S": delay})
+        departure_ts = int(departure.time)
+        rows.append({"ID": identifier, "TS": at, "LON": lon, "LAT": lat, "DELAY_S": delay, "DEPARTURE_TS": departure_ts})
         details.append({"id": identifier, "trip_key": identity, "trip_id": key[0], "service_date": key[1],
                         "start_time": key[2], "line": routes[update.trip.route_id]["route_short_name"],
                         "next_stop": stops[stop.stop_id]["stop_name"], "next_stop_id": stop.stop_id,
+                        "departure_time": departure_ts, # predicted departure time of the previous stop
                         "predicted_arrival": int(arrival.time), "delay_s": delay,
                         "scheduled_arrival_from_rt": int(arrival.time) - delay if delay is not None else None,
                         "update_timestamp": int(update.timestamp), "update_age_s": at - update.timestamp,

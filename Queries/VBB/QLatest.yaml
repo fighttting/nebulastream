@@ -6,7 +6,8 @@ query: |
   SELECT id, ts, update_ts, batch, state,
     (state == UINT64(1) AND delay_s > INT64(180)) AS nes_late,
     (state == UINT64(1) AND tgeo_at_stbox(MovingPoint(lon, lat, ts), SpatioTemporalBox(FLOAT64(13.375), FLOAT64(13.43), FLOAT64(52.485), FLOAT64(52.54), UINT64(0), UINT64(4102444800)))) AS nes_in_region,
-    (state == UINT64(1) AND delay_s > INT64(180) AND tgeo_at_stbox(MovingPoint(lon, lat, ts), SpatioTemporalBox(FLOAT64(13.375), FLOAT64(13.43), FLOAT64(52.485), FLOAT64(52.54), UINT64(0), UINT64(4102444800)))) AS nes_late_in_region
+    (state == UINT64(1) AND delay_s > INT64(180) AND tgeo_at_stbox(MovingPoint(lon, lat, ts), SpatioTemporalBox(FLOAT64(13.375), FLOAT64(13.43), FLOAT64(52.485), FLOAT64(52.54), UINT64(0), UINT64(4102444800)))) AS nes_late_in_region,
+    departure_ts
   FROM vbb_updates
   LATEST BY id VERSION BY update_ts * UINT64(4294967296) + batch
   INTO VBB_LATEST_SINK
@@ -24,6 +25,7 @@ sinks:
       - {name: NES_LATE, type: BOOLEAN, nullable: true}
       - {name: NES_IN_REGION, type: BOOLEAN}
       - {name: NES_LATE_IN_REGION, type: BOOLEAN, nullable: true}
+      - {name: DEPARTURE_TS, type: UINT64, nullable: true}
     config:
       file_path: Output/vbb/latest-results.jsonl
       output_format: JSON
@@ -40,6 +42,7 @@ logical:
       - {name: lon, type: FLOAT64}
       - {name: lat, type: FLOAT64}
       - {name: delay_s, type: INT64, nullable: true}
+      - {name: departure_ts, type: UINT64, nullable: true}
 
 physical:
   - logical: vbb_updates

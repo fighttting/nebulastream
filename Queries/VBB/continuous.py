@@ -35,14 +35,16 @@ def input_rows(stage):
         lon, lat = feature['geometry']['coordinates'] if feature else (0., 0.)
         rows.append({'ID': trip['id'], 'TS': at, 'UPDATE_TS': update,
                      'STATE': STATES[trip['status']], 'LON': lon, 'LAT': lat,
-                     'DELAY_S': feature['properties']['delay_s'] if feature else None})
+                     'DELAY_S': feature['properties']['delay_s'] if feature else None,
+                     'DEPARTURE_TS': feature['properties']['departure_time'] if feature else None})
     return data, rows
 
 
 class NativePipeline:
     HEADER = ('ID:UINT64:NOT_NULLABLE,TS:UINT64:NOT_NULLABLE,UPDATE_TS:UINT64:NOT_NULLABLE,'
               'BATCH:UINT64:NOT_NULLABLE,STATE:UINT64:NOT_NULLABLE,NES_LATE:BOOLEAN:IS_NULLABLE,'
-              'NES_IN_REGION:BOOLEAN:NOT_NULLABLE,NES_LATE_IN_REGION:BOOLEAN:IS_NULLABLE')
+              'NES_IN_REGION:BOOLEAN:NOT_NULLABLE,NES_LATE_IN_REGION:BOOLEAN:IS_NULLABLE,'
+              'DEPARTURE_TS:UINT64:IS_NULLABLE')
 
     def __init__(self, container, output):
         self.container, self.output = container, output
@@ -107,7 +109,7 @@ class NativePipeline:
             raise ValueError('Native batch counter exhausted; restart the server')
         self.batch += 1
         boundary = {'ID': 0, 'TS': at, 'UPDATE_TS': at, 'STATE': 0,
-                    'LON': 0., 'LAT': 0., 'DELAY_S': None}
+                    'LON': 0., 'LAT': 0., 'DELAY_S': None, 'DEPARTURE_TS': None}
         payload = ''.join(json.dumps(dict(r, BATCH=self.batch)) + '\n' for r in [*rows, boundary])
         # Any transport/parse/timeout failure poisons this session. Retrying a
         # partially processed boundary would otherwise make completion ambiguous.
